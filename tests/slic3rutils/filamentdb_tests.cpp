@@ -569,6 +569,26 @@ TEST_CASE("apply_filament_calibrations: a preset two extruders share is asked fo
     CHECK(flow_of(f.printed(1)) == 30.);
 }
 
+TEST_CASE("apply_filament_calibrations: a shared preset keeps the first extruder's nozzle", "[FilamentDB]")
+{
+    CalibrationFixture f("Matte Blue", "Matte Blue");
+    // Another calibration per nozzle
+    const FilamentCalibrationSource by_nozzle = [&f](const std::string &name, double nozzle_diameter) {
+        f.asked.emplace_back(name, nozzle_diameter);
+        return nozzle_diameter == 0.4 ? calibration(0.025, 30.) : calibration(0.018, 45.);
+    };
+
+    // Asked for the second extruder alone, as when the preset is selected for it
+    CHECK(apply_filament_calibrations(f.bundle, by_nozzle, {1}) == std::vector<std::string>{"Matte Blue"});
+    CHECK(f.asked == std::vector<std::pair<std::string, double>>{{"Matte Blue", 0.4}});
+    CHECK(flow_of(f.printed(0)) == 30.);
+
+    // The same as for all extruders
+    apply_filament_calibrations(f.bundle, by_nozzle);
+    CHECK(f.asked.back() == std::pair<std::string, double>{"Matte Blue", 0.4});
+    CHECK(flow_of(f.printed(0)) == 30.);
+}
+
 TEST_CASE("apply_filament_calibrations: stops asking a server that doesn't answer", "[FilamentDB]")
 {
     CalibrationFixture f;

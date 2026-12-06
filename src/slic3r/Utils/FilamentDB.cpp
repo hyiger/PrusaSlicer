@@ -288,14 +288,26 @@ std::vector<std::string> apply_filament_calibrations(
         for (size_t i = 0; i < bundle.extruders_filaments.size(); ++i)
             idxs.push_back(int(i));
 
+    // A preset holds one calibration, whichever extruders share it: that of the first of them,
+    // also when a later one is asked for. Otherwise selecting the preset for a second extruder
+    // with another nozzle would change what the first one prints with.
+    const auto first_extruder_with = [&bundle](const std::string &name) {
+        size_t i = 0;
+        while (bundle.extruders_filaments[i].get_selected_preset_name() != name)
+            ++i;
+        return i;
+    };
+
     std::vector<std::string> asked;
     std::vector<std::string> calibrated;
     for (const int idx : idxs) {
         if (idx < 0 || size_t(idx) >= bundle.extruders_filaments.size())
             continue;
-        const std::string name     = bundle.extruders_filaments[idx].get_selected_preset_name();
-        const double      diameter = diameters->get_at(size_t(idx));
-        if (name.empty() || diameter <= 0 || std::find(asked.begin(), asked.end(), name) != asked.end())
+        const std::string name = bundle.extruders_filaments[idx].get_selected_preset_name();
+        if (name.empty() || std::find(asked.begin(), asked.end(), name) != asked.end())
+            continue;
+        const double diameter = diameters->get_at(first_extruder_with(name));
+        if (diameter <= 0)
             continue;
         asked.push_back(name);
 

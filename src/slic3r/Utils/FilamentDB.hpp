@@ -82,9 +82,10 @@ using FilamentCalibrationSource = std::function<FilamentCalibration(const std::s
 // from Filament DB leaves the calibration out of a filament calibrated for one nozzle only, so
 // without this such a preset prints with no flow limit and no pressure advance.
 //
-// A preset that several extruders share is calibrated once, for the first of them. The stored
-// preset changes and, for the preset being edited, its edited copy too, so it doesn't show as
-// modified. Nothing more is asked of a source once it reports unreachable.
+// A preset holds one calibration: one that several extruders share gets it for the nozzle of the
+// first of them, whichever of them are given, so extruders with different nozzles need a preset
+// each. The stored preset changes and, for the preset being edited, its edited copy too, so it
+// doesn't show as modified. Nothing more is asked of a source once it reports unreachable.
 //
 // Returns the names of the presets that got a calibration.
 std::vector<std::string> apply_filament_calibrations(
