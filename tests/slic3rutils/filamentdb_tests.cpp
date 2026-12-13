@@ -13,10 +13,14 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <map>
+#include <utility>
+
 #include "slic3r/Utils/FilamentDB.hpp"
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
@@ -978,4 +982,271 @@ TEST_CASE("A per-nozzle preset for another nozzle type reads nothing on this pri
     lookup.high_flow        = true;
     lookup.printer.preset_names = { "Prusa CORE One INDX 8T HF0.4 nozzle" };
     CHECK_FALSE(lookup_filament_calibration(url, lookup).found);
+}
+
+// ---------------------------------------------------------------------------
+// apply_filament_calibration / apply_filament_calibrations
+// ---------------------------------------------------------------------------
+
+namespace {
+
+FilamentCalibration calibration(double pa, double flow)
+{
+    FilamentCalibration cal;
+    cal.found                = true;
+    cal.pressure_advance     = pa;
+    cal.max_volumetric_speed = flow;
+    return cal;
+}
+
+double flow_of(const DynamicPrintConfig &cfg) { return cfg.option<ConfigOptionFloats>("filament_max_volumetric_speed")->get_at(0); }
+std::string start_gcode_of(const DynamicPrintConfig &cfg) { return cfg.option<ConfigOptionStrings>("start_filament_gcode")->get_at(0); }
+
+// A PresetBundle loaded from a temporary data folder: a printer with a 0.4 and a 0.6 nozzle, and
+// user filament presets as Filament DB's bundle gives them for a filament calibrated for one
+// nozzle only, without flow or pressure advance.
+struct CalibrationFixture
+{
+    boost::filesystem::path dir;
+    std::string             old_data_dir;
+    AppConfig               app{AppConfig::EAppMode::Editor};
+    PresetBundle            bundle;
+
+    // What the source was asked, in order
+    std::vector<std::pair<std::string, double>> asked;
+    std::map<std::string, FilamentCalibration>  known;
+    // The whole lookups the source got, in order
+    std::vector<FilamentCalibrationLookup>      lookups;
+
+    explicit CalibrationFixture(const std::string &first = "Matte Blue", const std::string &second = "Matte Yellow",
+                                const std::string &printer_extra = "")
+        : dir(boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("fdbcal-%%%%-%%%%"))
+        , old_data_dir(Slic3r::data_dir())
+    {
+        boost::filesystem::create_directories(dir);
+        Slic3r::set_data_dir(dir.string());
+        bundle.setup_directories();
+        write(dir / "vendor" / "CalTest.ini", R"([vendor]
+name = Cal Test
+config_version = 0.0.1
+
+[printer_model:CAL2T]
+name = Cal 2T
+variants = 0.4
+technology = FFF
+family = CAL
+
+[printer:Cal 2T]
+printer_technology = FFF
+printer_model = CAL2T
+printer_variant = 0.4
+nozzle_diameter = 0.4,0.6
+)" + printer_extra);
+        for (const char *name : { "Matte Blue", "Matte Yellow", "Plain Grey" })
+            write(dir / "filament" / (std::string(name) + ".ini"), "filament_type = PLA\nfilament_vendor = Acme\n");
+        app.set("filamentdb_url", "");
+        app.set_variant("CalTest", "CAL2T", "0.4", true);
+        app.set("presets", "printer", "Cal 2T");
+        app.set("presets", "filament", first);
+        app.set("presets", "filament_1", second);
+        bundle.load_presets(app, ForwardCompatibilitySubstitutionRule::EnableSystemSilent);
+    }
+    ~CalibrationFixture()
+    {
+        Slic3r::set_data_dir(old_data_dir);
+        boost::system::error_code ec;
+        boost::filesystem::remove_all(dir, ec);
+    }
+
+    static void write(const boost::filesystem::path &path, const std::string &text)
+    {
+        boost::nowide::ofstream f(path.string());
+        f << text;
+    }
+
+    FilamentCalibrationSource source()
+    {
+        return [this](const FilamentCalibrationLookup &lookup) {
+            asked.emplace_back(lookup.filament_name, lookup.nozzle_diameter);
+            lookups.push_back(lookup);
+            const auto it = known.find(lookup.filament_name);
+            return it == known.end() ? FilamentCalibration() : it->second;
+        };
+    }
+
+    // The preset as the collection stores it, not the edited copy of the selected one
+    const DynamicPrintConfig &stored(const std::string &name) { return bundle.filaments.find_preset(name, false, false)->config; }
+    // The config the slicer prints an extruder's filament with
+    const DynamicPrintConfig &printed(size_t extruder)
+    {
+        return bundle.filaments.find_preset(bundle.extruders_filaments[extruder].get_selected_preset_name())->config;
+    }
+};
+
+} // namespace
+
+TEST_CASE("apply_filament_calibration: sets the values the calibration has", "[FilamentDB]")
+{
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats({0.}));
+    cfg.set_key_value("extrusion_multiplier", new ConfigOptionFloats({0.97}));
+    cfg.set_key_value("filament_retract_length", new ConfigOptionFloatsNullable({0.8}));
+    cfg.set_key_value("start_filament_gcode", new ConfigOptionStrings({"; Filament gcode\n"}));
+
+    apply_filament_calibration(cfg, calibration(0.025, 30.), PACalibrationCommand::M572);
+
+    CHECK(flow_of(cfg) == 30.);
+    CHECK(start_gcode_of(cfg) == "; Filament gcode\nM572 S0.0250 ; FilamentDB pressure advance");
+    // Not in the calibration: kept
+    CHECK(cfg.option<ConfigOptionFloats>("extrusion_multiplier")->get_at(0) == 0.97);
+    CHECK(cfg.option<ConfigOptionFloatsNullable>("filament_retract_length")->get_at(0) == 0.8);
+}
+
+TEST_CASE("apply_filament_calibration: retraction and extrusion multiplier", "[FilamentDB]")
+{
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("start_filament_gcode", new ConfigOptionStrings({"M572 S0.05"}));
+
+    FilamentCalibration cal;
+    cal.found                = true;
+    cal.extrusion_multiplier = 0.98;
+    cal.retract_length       = 0.6;
+    cal.retract_speed        = 35.;
+    cal.retract_lift         = 0.2;
+    apply_filament_calibration(cfg, cal, PACalibrationCommand::M572);
+
+    CHECK(cfg.option<ConfigOptionFloats>("extrusion_multiplier")->get_at(0) == 0.98);
+    CHECK(cfg.option<ConfigOptionFloatsNullable>("filament_retract_length")->get_at(0) == 0.6);
+    CHECK(cfg.option<ConfigOptionFloatsNullable>("filament_retract_speed")->get_at(0) == 35.);
+    CHECK(cfg.option<ConfigOptionFloatsNullable>("filament_retract_lift")->get_at(0) == 0.2);
+    // No flow and no pressure advance in the calibration
+    CHECK_FALSE(cfg.has("filament_max_volumetric_speed"));
+    CHECK(start_gcode_of(cfg) == "M572 S0.05");
+}
+
+TEST_CASE("apply_filament_calibrations: every extruder's filament, at its own nozzle", "[FilamentDB]")
+{
+    CalibrationFixture f;
+    REQUIRE(f.bundle.extruders_filaments.size() == 2);
+    REQUIRE(f.bundle.extruders_filaments[0].get_selected_preset_name() == "Matte Blue");
+    REQUIRE(f.bundle.extruders_filaments[1].get_selected_preset_name() == "Matte Yellow");
+    REQUIRE(flow_of(f.printed(1)) == 0.);
+
+    f.known["Matte Blue"]   = calibration(0.025, 30.);
+    f.known["Matte Yellow"] = calibration(0.031, 24.);
+    const std::vector<std::string> calibrated = apply_filament_calibrations(f.bundle, f.source());
+
+    CHECK(calibrated == std::vector<std::string>{"Matte Blue", "Matte Yellow"});
+    CHECK(f.asked == std::vector<std::pair<std::string, double>>{{"Matte Blue", 0.4}, {"Matte Yellow", 0.6}});
+    CHECK(flow_of(f.printed(0)) == 30.);
+    CHECK(flow_of(f.printed(1)) == 24.);
+    CHECK(start_gcode_of(f.printed(1)).find("S0.0310") != std::string::npos);
+    // The Filament tab's preset: its stored and edited copies agree, so it isn't modified
+    CHECK(flow_of(f.stored("Matte Blue")) == 30.);
+    CHECK(flow_of(f.bundle.filaments.get_edited_preset().config) == 30.);
+    CHECK_FALSE(f.bundle.filaments.current_is_dirty());
+    // A preset no extruder has is left alone
+    CHECK(flow_of(f.stored("Plain Grey")) == 0.);
+}
+
+TEST_CASE("apply_filament_calibrations: the lookup carries the id, hint, high flow and printer", "[FilamentDB]")
+{
+    CalibrationFixture f("Matte Blue", "Matte Yellow", "nozzle_high_flow = 0,1\n");
+    Preset *yellow = f.bundle.filaments.find_preset("Matte Yellow", false, false);
+    REQUIRE(yellow != nullptr);
+    yellow->config.set_deserialize_strict("filamentdb_id", "6a9caaba3379b2e75836422e");
+    yellow->config.set_deserialize_strict("filamentdb_nozzle", "0.6 Brass HF");
+
+    apply_filament_calibrations(f.bundle, f.source());
+
+    REQUIRE(f.lookups.size() == 2);
+    CHECK(f.lookups[0].filament_name == "Matte Blue");
+    CHECK(f.lookups[0].filament_id.empty());
+    CHECK(f.lookups[0].nozzle_hint.empty());
+    CHECK(f.lookups[0].nozzle_diameter == 0.4);
+    CHECK_FALSE(f.lookups[0].high_flow);
+    CHECK(f.lookups[1].filament_name == "Matte Yellow");
+    CHECK(f.lookups[1].filament_id == "6a9caaba3379b2e75836422e");
+    CHECK(f.lookups[1].nozzle_hint == "0.6 Brass HF");
+    CHECK(f.lookups[1].nozzle_diameter == 0.6);
+    CHECK(f.lookups[1].high_flow);
+    for (const FilamentCalibrationLookup &l : f.lookups) {
+        REQUIRE_FALSE(l.printer.preset_names.empty());
+        CHECK(l.printer.preset_names.front() == "Cal 2T");
+    }
+}
+
+TEST_CASE("apply_filament_calibrations: a filament without a calibration keeps its values", "[FilamentDB]")
+{
+    CalibrationFixture f("Plain Grey", "Matte Yellow");
+    f.known["Matte Yellow"] = calibration(0.025, 30.);
+    const std::string grey_gcode = start_gcode_of(f.printed(0));
+
+    CHECK(apply_filament_calibrations(f.bundle, f.source()) == std::vector<std::string>{"Matte Yellow"});
+    CHECK(flow_of(f.printed(0)) == 0.);
+    CHECK(start_gcode_of(f.printed(0)) == grey_gcode);
+    CHECK(flow_of(f.printed(1)) == 30.);
+}
+
+TEST_CASE("apply_filament_calibrations: only the given extruders", "[FilamentDB]")
+{
+    CalibrationFixture f;
+    f.known["Matte Blue"]   = calibration(0.025, 30.);
+    f.known["Matte Yellow"] = calibration(0.031, 24.);
+
+    // An extruder the printer doesn't have is skipped
+    CHECK(apply_filament_calibrations(f.bundle, f.source(), {1, 7, -1}) == std::vector<std::string>{"Matte Yellow"});
+    CHECK(f.asked == std::vector<std::pair<std::string, double>>{{"Matte Yellow", 0.6}});
+    CHECK(flow_of(f.printed(0)) == 0.);
+    CHECK(flow_of(f.printed(1)) == 24.);
+}
+
+TEST_CASE("apply_filament_calibrations: a preset two extruders share is asked for once", "[FilamentDB]")
+{
+    CalibrationFixture f("Matte Blue", "Matte Blue");
+    f.known["Matte Blue"] = calibration(0.025, 30.);
+
+    CHECK(apply_filament_calibrations(f.bundle, f.source()) == std::vector<std::string>{"Matte Blue"});
+    CHECK(f.asked == std::vector<std::pair<std::string, double>>{{"Matte Blue", 0.4}});
+    CHECK(flow_of(f.printed(1)) == 30.);
+}
+
+TEST_CASE("apply_filament_calibrations: a shared preset keeps the first extruder's nozzle", "[FilamentDB]")
+{
+    CalibrationFixture f("Matte Blue", "Matte Blue");
+    // Another calibration per nozzle
+    const FilamentCalibrationSource by_nozzle = [&f](const FilamentCalibrationLookup &lookup) {
+        f.asked.emplace_back(lookup.filament_name, lookup.nozzle_diameter);
+        return lookup.nozzle_diameter == 0.4 ? calibration(0.025, 30.) : calibration(0.018, 45.);
+    };
+
+    // Asked for the second extruder alone, as when the preset is selected for it
+    CHECK(apply_filament_calibrations(f.bundle, by_nozzle, {1}) == std::vector<std::string>{"Matte Blue"});
+    CHECK(f.asked == std::vector<std::pair<std::string, double>>{{"Matte Blue", 0.4}});
+    CHECK(flow_of(f.printed(0)) == 30.);
+
+    // The same as for all extruders
+    apply_filament_calibrations(f.bundle, by_nozzle);
+    CHECK(f.asked.back() == std::pair<std::string, double>{"Matte Blue", 0.4});
+    CHECK(flow_of(f.printed(0)) == 30.);
+}
+
+TEST_CASE("apply_filament_calibrations: stops asking a server that doesn't answer", "[FilamentDB]")
+{
+    CalibrationFixture f;
+    f.known["Matte Blue"].unreachable = true;
+    f.known["Matte Yellow"]           = calibration(0.031, 24.);
+
+    CHECK(apply_filament_calibrations(f.bundle, f.source()).empty());
+    CHECK(f.asked.size() == 1);
+    CHECK(flow_of(f.printed(1)) == 0.);
+}
+
+TEST_CASE("apply_filament_calibrations: the pressure advance command is the printer's", "[FilamentDB]")
+{
+    CalibrationFixture f("Matte Blue", "Matte Yellow", "gcode_flavor = klipper\n");
+    f.known["Matte Yellow"] = calibration(0.031, 24.);
+
+    apply_filament_calibrations(f.bundle, f.source());
+    CHECK(start_gcode_of(f.printed(1)).find("SET_PRESSURE_ADVANCE ADVANCE=0.0310") != std::string::npos);
 }

@@ -1,7 +1,9 @@
 # Filament Slots and Sync: user guide
 
 The CORE One INDX can remember the vendor and color of the filament in each tool, and PrusaSlicer
-can read them over PrusaLink and pick matching filament presets for you.
+can read them over PrusaLink and pick matching filament presets for you. PrusaSlicer can also read
+the filament you assign to each tool in Prusa Connect: see
+[Sync from Prusa Connect](#sync-from-prusa-connect).
 
 You need:
 
@@ -66,6 +68,22 @@ appears next to **Filament:** in the sidebar.
 
 ![The sync button next to Filament:](images/fsync_sl_sidebar_before.jpg)
 
+### Sync from Prusa Connect
+
+Away from the printer's network, or without a PrusaLink physical printer, PrusaSlicer can read
+the filaments from Prusa Connect instead:
+
+1. In Prusa Connect, open the printer's **Tools** page and assign each tool's material: its brand,
+   product and color. (What the printer reports by itself reaches Connect without the vendor.)
+2. In PrusaSlicer, sign in to Prusa Account and select your INDX printer profile, with no
+   PrusaLink physical printer selected. The sync button appears next to **Filament:**; its tooltip
+   says it reads Prusa Connect.
+3. Sync as below. The preview's **In Prusa Connect** column shows each tool's brand and product,
+   and the color name in the product name (`Cyan` in `Pro PCTG, Translucent Cyan`) picks the
+   preset named for it. Among presets of that color, the one whose name is closest to the product
+   name wins, and replaces the selected one when it's closer and names no other product:
+   `Pro PCTG Translucent Yellow` rather than `Pro PCTG Daffodil Yellow`.
+
 ### Sync
 
 Click the sync button, or choose **Maintenance > Sync Filaments from Printer…**. PrusaSlicer reads
@@ -117,7 +135,8 @@ as user presets on this computer; they aren't added to Filament DB.
 
 - Syncing is one way: nothing is written to the printer or to Filament DB.
 - The printer can't tell plain, matte, silk or carbon fiber apart, so a selected variant preset that
-  fits as well as the best one is kept.
+  fits as well as the best one is kept. A product name from Prusa Connect can, when your presets
+  are named for it.
 - On printer firmware v6.9.2-hy.3, the tool mapping screen takes the G-code tools' colors from the
   extruder colors in the G-code; the printer's tools show their Filament Slots colors. After the
   color reset the G-code's extruder colors are empty, so its tools show no colors there.

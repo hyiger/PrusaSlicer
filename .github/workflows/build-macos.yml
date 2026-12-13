@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 240
     env:
       SCCACHE_VERSION: v0.14.0
@@ -21,6 +21,8 @@ jobs:
       SCCACHE_CACHE_SIZE: 2G
       MACOSX_DEPLOYMENT_TARGET: "14.0"
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CMAKE_VERSION: "4.0.3"
+      CMAKE_SHA256: 4e85de4daf1c3e82d7dc6b8ba5683972944b466343aeb9c327a742437bb3ce9a
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,7 +37,24 @@ jobs:
           echo "Build ID: $BUILD_ID"
 
       - name: Install system dependencies
-        run: brew install automake cmake git gettext libtool texinfo m4 zlib
+        run: brew install automake git gettext libtool texinfo m4 zlib
+
+      # The runner image and Homebrew carry only the newest CMake, and the deps are built from
+      # scratch whenever their cache has expired. Boost 1.83 doesn't configure with CMake 4.5
+      # ("source_group ... is not a prefix of file"), so build with a fixed CMake.
+      - name: Install CMake
+        run: |
+          archive="cmake-${CMAKE_VERSION}-macos-universal"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive.tar.gz" \
+            "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/$archive.tar.gz"
+          echo "${CMAKE_SHA256}  $RUNNER_TEMP/$archive.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$archive/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+
+      - name: Check the CMake version
+        run: |
+          cmake --version
+          cmake --version | head -1 | grep -qx "cmake version ${CMAKE_VERSION}"
 
       - name: Get SDK version for cache key
         id: sdk
@@ -47,8 +66,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            deps/build-arm64/destdir
-            deps/build-arm64/dep_*-prefix/src/*-stamp
+            deps/build-mac_universal_arm/destdir
+            deps/build-mac_universal_arm/dep_*-prefix/src/*-stamp
           key: deps-macos-arm64-universal-sdk${{ steps.sdk.outputs.version }}-${{ hashFiles('deps/+*/**', 'deps/CMakeLists.txt', 'deps/CMakePresets.json') }}
 
       # --- Cache x86_64 deps ---
@@ -57,8 +76,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            deps/build-x86_64/destdir
-            deps/build-x86_64/dep_*-prefix/src/*-stamp
+            deps/build-mac_universal_x86/destdir
+            deps/build-mac_universal_x86/dep_*-prefix/src/*-stamp
           key: deps-macos-x86_64-universal-sdk${{ steps.sdk.outputs.version }}-${{ hashFiles('deps/+*/**', 'deps/CMakeLists.txt', 'deps/CMakePresets.json') }}
 
       - name: Cache package downloads
@@ -100,13 +119,14 @@ jobs:
       - name: Check arm64 deps cached
         id: arm64-deps-exist
         run: |
-          if [ -d "deps/build-arm64/destdir/usr/local/lib" ]; then
+          if [ -d "deps/build-mac_universal_arm/destdir/usr/local/lib" ]; then
             echo "found=true" >> $GITHUB_OUTPUT
           else
             echo "found=false" >> $GITHUB_OUTPUT
           fi
 
       - name: Build arm64 deps
+        id: build-deps-arm64
         if: steps.arm64-deps-exist.outputs.found != 'true'
         env:
           LC_ALL: en_US.UTF-8
@@ -118,13 +138,24 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
+      # Save right away: actions/cache only saves when the whole job succeeds,
+      # so a later failure (e.g. notarization) would throw these hours away.
+      - name: Save arm64 dependencies cache
+        if: steps.build-deps-arm64.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            deps/build-mac_universal_arm/destdir
+            deps/build-mac_universal_arm/dep_*-prefix/src/*-stamp
+          key: deps-macos-arm64-universal-sdk${{ steps.sdk.outputs.version }}-${{ hashFiles('deps/+*/**', 'deps/CMakeLists.txt', 'deps/CMakePresets.json') }}
+
       - name: Configure arm64 PrusaSlicer
         if: steps.arm64-deps-exist.outputs.found == 'true'
         run: |
           cmake --preset mac_universal_arm \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            "-DCMAKE_PREFIX_PATH=${{ github.workspace }}/deps/build-arm64/destdir/usr/local" \
+            "-DCMAKE_PREFIX_PATH=${{ github.workspace }}/deps/build-mac_universal_arm/destdir/usr/local" \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
@@ -152,13 +183,14 @@ jobs:
       - name: Check x86_64 deps cached
         id: x86-deps-exist
         run: |
-          if [ -d "deps/build-x86_64/destdir/usr/local/lib" ]; then
+          if [ -d "deps/build-mac_universal_x86/destdir/usr/local/lib" ]; then
             echo "found=true" >> $GITHUB_OUTPUT
           else
             echo "found=false" >> $GITHUB_OUTPUT
           fi
 
       - name: Build x86_64 deps
+        id: build-deps-x86_64
         if: steps.x86-deps-exist.outputs.found != 'true'
         env:
           LC_ALL: en_US.UTF-8
@@ -170,13 +202,24 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
+      # Save right away: actions/cache only saves when the whole job succeeds,
+      # so a later failure (e.g. notarization) would throw these hours away.
+      - name: Save x86_64 dependencies cache
+        if: steps.build-deps-x86_64.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            deps/build-mac_universal_x86/destdir
+            deps/build-mac_universal_x86/dep_*-prefix/src/*-stamp
+          key: deps-macos-x86_64-universal-sdk${{ steps.sdk.outputs.version }}-${{ hashFiles('deps/+*/**', 'deps/CMakeLists.txt', 'deps/CMakePresets.json') }}
+
       - name: Configure x86_64 PrusaSlicer
         if: steps.x86-deps-exist.outputs.found == 'true'
         run: |
           cmake --preset mac_universal_x86 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            "-DCMAKE_PREFIX_PATH=${{ github.workspace }}/deps/build-x86_64/destdir/usr/local" \
+            "-DCMAKE_PREFIX_PATH=${{ github.workspace }}/deps/build-mac_universal_x86/destdir/usr/local" \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
@@ -301,11 +344,7 @@ jobs:
           NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
         run: |
           ditto -c -k --keepParent PrusaSlicer.app "$RUNNER_TEMP/PrusaSlicer-notarize.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/PrusaSlicer-notarize.zip" \
-            --apple-id "$NOTARY_APPLE_ID" \
-            --password "$NOTARY_PASSWORD" \
-            --team-id "$NOTARY_TEAM_ID" \
-            --wait
+          .github/scripts/notarize.sh "$RUNNER_TEMP/PrusaSlicer-notarize.zip"
           xcrun stapler staple PrusaSlicer.app
           xcrun stapler validate PrusaSlicer.app
 
@@ -341,11 +380,7 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
             | grep 'Developer ID Application' | head -1 | awk '{print $2}')
           codesign --force --timestamp --sign "$IDENTITY" "$dmg_name"
-          xcrun notarytool submit "$dmg_name" \
-            --apple-id "$NOTARY_APPLE_ID" \
-            --password "$NOTARY_PASSWORD" \
-            --team-id "$NOTARY_TEAM_ID" \
-            --wait
+          .github/scripts/notarize.sh "$dmg_name"
           xcrun stapler staple "$dmg_name"
           xcrun stapler validate "$dmg_name"
 

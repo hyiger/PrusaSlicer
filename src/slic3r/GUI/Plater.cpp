@@ -612,6 +612,9 @@ struct Plater::priv
     void show_action_buttons(const bool is_ready_to_slice) const;
     void show_autoslicing_action_buttons() const;
     bool can_show_upload_to_connect() const;
+    // The filament sync button, and what the last sync says about empty extruders, follow the
+    // Prusa Account sign-in: a sync can read Prusa Connect
+    void refresh_filament_sync();
     // Set the bed shape to a single closed 2D polygon(array of two element arrays),
     // triangulate the bed and store the triangles into m_bed.m_triangles,
     // fills the m_bed.m_grid_lines and sets m_bed.m_origin.
@@ -1052,6 +1055,8 @@ void Plater::priv::init()
             sidebar->update_printer_presets_combobox();
             wxGetApp().update_wizard_login_page();
             this->show_action_buttons(this->ready_to_slice);
+            // Syncing filaments from Prusa Connect needs the account
+            this->refresh_filament_sync();
         });
 
         auto on_id_user_success = [this](UserAccountSuccessEvent& evt, bool after_token_success) {
@@ -1084,7 +1089,8 @@ void Plater::priv::init()
                 this->main_frame->refresh_account_menu();
                 wxGetApp().update_wizard_login_page();
                 this->show_action_buttons(this->ready_to_slice);
- 
+                this->refresh_filament_sync();
+
             } else {
                 // data were corrupt and username was not retrieved
                 // procced as if EVT_UA_RESET was recieved
@@ -1097,7 +1103,8 @@ void Plater::priv::init()
                 this->main_frame->refresh_account_menu(true);
                 // Update sidebar printer status
                 sidebar->update_printer_presets_combobox();
-            }    
+                this->refresh_filament_sync();
+            }
         };
 
         this->q->Bind(EVT_UA_ID_USER_SUCCESS, [on_id_user_success](UserAccountSuccessEvent& evt) {
@@ -1117,6 +1124,7 @@ void Plater::priv::init()
             this->main_frame->refresh_account_menu(true);
             // Update sidebar printer status
             sidebar->update_printer_presets_combobox();
+            this->refresh_filament_sync();
             });
         this->q->Bind(EVT_UA_FAIL, [this](UserAccountFailEvent& evt) {
             BOOST_LOG_TRIVIAL(error) << "Failed communication with Prusa Account: " << evt.data;
@@ -2889,7 +2897,8 @@ void Plater::priv::replace_with_stl()
     const ModelVolume* volume = object->volumes[volume_idx];
 
     fs::path input_path;
-    if (!volume->source.input_file.empty() && fs::exists(volume->source.input_file))
+    // The source path may come from a project file, do not touch it when its access may connect to a remote server (PD-31239).
+    if (!volume->source.input_file.empty() && is_local_path(volume->source.input_file) && fs::exists(volume->source.input_file))
         input_path = volume->source.input_file;
 
     wxString title = _L("Select the new file");
@@ -2961,7 +2970,9 @@ void Plater::priv::reload_from_disk()
     for (auto [obj_idx, vol_idx] : selected_volumes) {
         const ModelObject* object = model.objects[obj_idx];
         const ModelVolume* volume = object->volumes[vol_idx];
-        if (fs::exists(volume->source.input_file))
+        // The source path may come from a project file, do not touch it when its access may connect to a remote server.
+        // Such a file is searched next to the object or the user is asked to select it (PD-31239).
+        if (is_local_path(volume->source.input_file) && fs::exists(volume->source.input_file))
             input_paths.push_back(volume->source.input_file);
         else {
             // searches the source in the same folder containing the object
@@ -4265,7 +4276,17 @@ bool Plater::priv::can_show_upload_to_connect() const
     // Upload to Connect should show only for prusa printers
     // Some vendors might have prefixed name due to repository id.
     return vendor_id.find("Prusa") != std::string::npos;
-} 
+}
+
+void Plater::priv::refresh_filament_sync()
+{
+    // What a sync read from Prusa Connect belongs to the account that's no longer signed in
+    if (!user_account->is_logged())
+        forget_filament_sync_from_connect();
+    sidebar->update_filament_sync_button();
+    update_unavailable_extruders_warning();
+    update_filament_list_visibility();
+}
 
 void Plater::priv::show_action_buttons(const bool ready_to_slice_) const
 {
@@ -6514,6 +6535,8 @@ void publish(Model &model) {
                 continue;
 
             SvgFile* svg = &(*volume->emboss_shape->svg_file);
+            if (svg->file_data == nullptr)
+                continue; // Nothing to store, e.g. the SVG was missing in the loaded project (PD-31239).
             if (svg->path_in_3mf.empty())
                 exist_new = true;
             svgfiles.push_back(svg);
