@@ -48,6 +48,10 @@ int load_filaments_from_filamentdb(
 // Returns how many were loaded.
 int install_filamentdb_presets(PresetBundle &preset_bundle, const std::vector<FilamentDBPreset> &remote_presets);
 
+// install_filamentdb_presets while the user works: the edited filament preset stays selected with
+// its unsaved edits, and the extruders' filament lists are rebuilt with their selections.
+int add_filamentdb_presets(PresetBundle &preset_bundle, const std::vector<FilamentDBPreset> &presets);
+
 struct FilamentDBPresetFetch {
     bool        ok = false;    // Filament DB answered 200
     int         installed = 0; // presets loaded from its answer
@@ -57,7 +61,7 @@ struct FilamentDBPresetFetch {
 // Fetches the presets of the given Filament DB filaments (GET /api/filaments/prusaslicer?ids=...,
 // the startup bundle narrowed to them) and installs those whose name no installed preset has,
 // with install_filamentdb_presets. Ids that aren't Filament DB ObjectIds are left out; with none
-// left nothing is asked. The caller rebuilds the extruders' filament lists.
+// left nothing is asked. Installed with add_filamentdb_presets.
 FilamentDBPresetFetch fetch_filamentdb_presets_by_ids(PresetBundle &preset_bundle, const std::string &api_url,
                                                      const std::vector<std::string> &filament_ids);
 

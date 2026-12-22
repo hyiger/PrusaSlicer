@@ -229,6 +229,36 @@ static void http_get(const std::string &url, unsigned &status, std::string &body
         .perform_sync();
 }
 
+int add_filamentdb_presets(PresetBundle &preset_bundle, const std::vector<FilamentDBPreset> &presets)
+{
+    if (presets.empty())
+        return 0;
+    PresetCollection &fil = preset_bundle.filaments;
+    // Inserting a preset unselected doesn't move the collection's selected index, so a name that
+    // sorts before the edited preset's shifts the selection: keep the edited preset's name and its
+    // unsaved edits, to put both back
+    const std::string  edited    = fil.get_selected_preset_name();
+    const bool         had_edits = fil.current_is_dirty();
+    DynamicPrintConfig edits;
+    if (had_edits)
+        edits = fil.get_edited_preset().config;
+    preset_bundle.cache_extruder_filaments_names();
+
+    const int installed = install_filamentdb_presets(preset_bundle, presets);
+    if (installed > 0) {
+        // The same preset again, before anything repairs the shifted index with another one
+        fil.select_preset_by_name(edited, true);
+        preset_bundle.reset_extruder_filaments();
+        preset_bundle.update_filaments_compatible(PresetSelectCompatibleType::Never);
+    }
+    // The edits go back only onto the preset they were made to
+    if (had_edits && fil.get_selected_preset_name() == edited && fil.get_edited_preset().config != edits) {
+        fil.get_edited_preset().config = std::move(edits);
+        fil.update_dirty();
+    }
+    return installed;
+}
+
 FilamentDBPresetFetch fetch_filamentdb_presets_by_ids(PresetBundle &preset_bundle, const std::string &api_url,
                                                      const std::vector<std::string> &filament_ids)
 {
@@ -265,7 +295,7 @@ FilamentDBPresetFetch fetch_filamentdb_presets_by_ids(PresetBundle &preset_bundl
         }
         missing.emplace_back(std::move(rp));
     }
-    out.installed = install_filamentdb_presets(preset_bundle, missing);
+    out.installed = add_filamentdb_presets(preset_bundle, missing);
     return out;
 }
 

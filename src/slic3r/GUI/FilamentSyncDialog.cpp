@@ -372,14 +372,6 @@ std::string install_missing_filamentdb_presets(wxWindow* parent, PresetBundle& b
     if (ids.empty())
         return {};
 
-    PresetCollection&  fil       = bundle.filaments;
-    // Inserting a preset reselects the edited one with force, dropping its unsaved edits: keep them
-    const bool         had_edits = fil.current_is_dirty();
-    DynamicPrintConfig edits;
-    if (had_edits)
-        edits = fil.get_edited_preset().config;
-    bundle.cache_extruder_filaments_names();
-
     FilamentDBPresetFetch res;
     {
         wxBusyCursor wait;
@@ -387,15 +379,9 @@ std::string install_missing_filamentdb_presets(wxWindow* parent, PresetBundle& b
         res = fetch_filamentdb_presets_by_ids(bundle, url, ids);
     }
     if (res.installed > 0) {
-        bundle.reset_extruder_filaments();
-        bundle.update_filaments_compatible(PresetSelectCompatibleType::Never);
         wxGetApp().sidebar().update_presets(Preset::TYPE_FILAMENT);
         if (Tab* tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT))
             tab->update_tab_ui();
-    }
-    if (had_edits && fil.get_edited_preset().config != edits) {
-        fil.get_edited_preset().config = std::move(edits);
-        fil.update_dirty();
     }
     BOOST_LOG_TRIVIAL(info) << "Filament sync: " << res.installed << " preset(s) from Filament DB"
                             << (res.ok ? std::string() : ", which didn't answer: " + res.error);
