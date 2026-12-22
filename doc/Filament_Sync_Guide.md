@@ -4,7 +4,8 @@ This guide explains **Sync Filaments from Printer**: it reads the filament loade
 a CORE One INDX over PrusaLink, or of a Klipper printer over Moonraker, or the filament Prusa
 Connect has for each tool of your printer, then selects a matching filament preset and sets the
 color for each extruder. Presets and extruder
-colors don't change until you click **Apply** in its preview.
+colors don't change until you click **Apply** in its preview; only the presets of a Filament DB
+filament the printer names may be fetched before it, as at start (see [From Klipper](#from-klipper)).
 
 It's one way only. Nothing is sent to the printer, to Prusa Connect or to Filament DB.
 
@@ -158,8 +159,12 @@ created without a vendor. A tool without a color doesn't count against a preset 
 When the tool's spool was picked from Filament DB, Klipper knows the filament's id, and the preset
 Filament DB made for that very filament (its `filamentdb_id`) is selected, whatever its vendor,
 material and color say: of several (one per nozzle), the extruder's selected one, else the best
-of them. Without such a preset installed and compatible with the extruder, the preview says so and
-the rest of this section decides. The spool's name gives the color's name without its vendor and
+of them. When no preset here has that filament's id, the sync first fetches its presets from
+Filament DB (the server in Preferences, `filamentdb_url`), as PrusaSlicer does for all of them at
+start, so a filament added there since PrusaSlicer started is found too. A preset whose name is
+already taken here isn't replaced. Without such a preset installed and compatible with the
+extruder (Filament DB didn't answer, which the preview says, or has none for this nozzle), the
+preview says so and the rest of this section decides. The spool's name gives the color's name without its vendor and
 material (`Prusament PLA Galaxy Black` is `Galaxy Black`), and, without its vendor, the words a
 preset should have, as a product name from Prusa Connect does.
 
