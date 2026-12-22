@@ -327,8 +327,10 @@ FilamentSyncSource filament_sync_source()
         return FilamentSyncSource::None;
     if (const DynamicPrintConfig* cfg = bundle->physical_printers.get_selected_printer_config()) {
         const auto* host_type = cfg->option<ConfigOptionEnum<PrintHostType>>("host_type");
-        // PrusaLink, or OctoPrint, as which a Klipper printer's Moonraker answers
-        if (host_type && (host_type->value == htPrusaLink || host_type->value == htOctoPrint) && cfg->has("print_host") &&
+        // PrusaLink, or a Klipper printer's Moonraker: its own host type, or OctoPrint, as which it answers
+        if (host_type &&
+            (host_type->value == htPrusaLink || host_type->value == htMoonraker || host_type->value == htOctoPrint) &&
+            cfg->has("print_host") &&
             !cfg->opt_string("print_host").empty())
             return FilamentSyncSource::PrusaLink;
     }
@@ -474,7 +476,7 @@ void sync_filaments_from_printer(wxWindow* parent)
         const bool         signed_in = account && account->is_logged();
         wxString           text = _L("To read the filaments loaded in your printer, select a physical printer for this printer profile, "
                                      "with PrusaLink as its host and its address and API key or password set, or for a "
-                                     "Klipper printer OctoPrint as its host and its address.") +
+                                     "Klipper printer Klipper (via Moonraker) as its host and its address.") +
                         "\n\n" + _L("Add one with the cog icon next to the Printer list: Add physical printer.") + "\n\n";
         // Signed in, the profile is what keeps Prusa Connect out
         text += signed_in ? _L("Prusa Connect can't be read for this printer profile: it isn't a Prusa printer's profile with a "

@@ -47,9 +47,10 @@ The sync reads one of two sources:
   Dockside names the spool when one is loaded. A `[filaments]` section without `slots` reports only
   each tool's material (`printer.filaments.loaded`). Each tool's nozzle comes from
   `printer.indx_nozzles`.
-- **A physical printer** for your printer profile, with **OctoPrint** as its host type (Moonraker
-  answers as OctoPrint) and the printer's address, such as `printer.local` (through Mainsail) or
-  `printer.local:7125`. An API key only if Moonraker asks for one.
+- **A physical printer** for your printer profile, with **Klipper (via Moonraker)** as its host type
+  (or **OctoPrint**, as which Moonraker also answers) and the printer's address, such as
+  `printer.local` (through Mainsail) or `printer.local:7125`. An API key only if Moonraker asks for
+  one.
 
 **From Prusa Connect** (anywhere):
 
@@ -62,7 +63,7 @@ The sync reads one of two sources:
   lists for the printer (`COREONE_INDX8T` for an 8-tool INDX). Printers with an MMU aren't read
   yet.
 
-When a PrusaLink or OctoPrint physical printer is selected, the sync reads it; otherwise, when
+When a PrusaLink, Klipper (via Moonraker) or OctoPrint physical printer is selected, the sync reads it; otherwise, when
 you're signed in, it reads Prusa Connect. The **sync icon** (two circular arrows) appears next to **Filament** in
 the sidebar whenever one of them can be read; its tooltip says which.
 
@@ -297,9 +298,10 @@ in Connect carries its brand, product name and color:
 - `src/slic3r/Utils/ConnectPrinterTools.cpp`: parsing Connect's printer list
   (`parse_connect_printers_json`, `connect_printer_fits`), with only the JSON library.
 - `src/slic3r/Utils/MoonrakerPrinterTools.cpp`: parsing Moonraker's reply
-  (`parse_moonraker_json`, `klipper_colour_name`), with only the JSON library. `OctoPrint::get_tools`
-  asks `GET /printer/objects/query?filaments=slots,loaded&indx_nozzles=nozzles`; OctoPrint itself
-  answers 404, which is "doesn't report the filaments".
+  (`parse_moonraker_json`, `klipper_colour_name`), with only the JSON library. `Moonraker::get_tools`
+  and `OctoPrint::get_tools` share `get_klipper_tools`, which asks
+  `GET /printer/objects/query?filaments=slots,loaded&indx_nozzles=nozzles`; OctoPrint itself answers
+  404, which is "doesn't report the filaments".
 - `src/slic3r/Utils/FilamentSync.{hpp,cpp}`: matching (`make_plan`) and applying
   (`apply_presets`), with no wx dependency.
 - `src/slic3r/GUI/FilamentSyncDialog.{hpp,cpp}`: choosing the source (`filament_sync_source`), the
